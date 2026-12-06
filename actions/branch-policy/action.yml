@@ -1,0 +1,26 @@
+name: branch-policy
+description: Checks that a pull request's source branch may merge into its base branch.
+inputs:
+  integration:
+    description: The integration branch, which takes feature and bugfix branches.
+    required: true
+  prefixes:
+    description: Space-separated source branch prefixes allowed into the integration branch.
+    required: false
+    default: feature bugfix
+  chain:
+    description: Space-separated long-lived branches in promotion order.
+    required: false
+    default: dev test live
+runs:
+  using: composite
+  steps:
+    - name: Check the source branch
+      shell: bash
+      env:
+        BASE: ${{ github.base_ref }}
+        HEAD: ${{ github.head_ref }}
+        INTEGRATION: ${{ inputs.integration }}
+        PREFIXES: ${{ inputs.prefixes }}
+        CHAIN: ${{ inputs.chain }}
+      run: bash "${{ github.action_path }}/../../scripts/branch-policy.sh"
