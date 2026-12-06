@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/ai-review.yml:
+    ignore:
+      # actionlint bundles older metadata for openai/codex-action@v1; the real v1 action.yml has this input.
+      - 'input "permission-profile" is not defined in action "openai/codex-action@v1"'
