@@ -18,6 +18,14 @@ jobs:
         run: bash tests/branch-policy.test.sh
       - name: review-gate tests
         run: bash tests/review-gate.test.sh
+      - name: preflight tests
+        run: bash tests/preflight.test.sh
+      - name: ssm-outputs tests
+        run: bash tests/ssm-outputs.test.sh
+      - name: amplify-deploy tests
+        run: bash tests/amplify-deploy.test.sh
+      - name: version-check tests
+        run: bash tests/version-check.test.sh
       - name: Pester tests
         shell: pwsh
         run: |

@@ -1,0 +1,31 @@
+name: amplify-deploy
+description: Zips a folder and deploys it to an Amplify app branch (create-deployment, upload, start-deployment), then waits for the job. Run it after the job's AWS login.
+inputs:
+  app-id:
+    description: The Amplify app ID.
+    required: true
+  branch:
+    description: The Amplify branch name.
+    required: true
+  dir:
+    description: The folder whose contents are deployed.
+    required: true
+  region:
+    description: The AWS region of the app.
+    required: true
+outputs:
+  url:
+    description: The site URL, https://<branch>.<app-id>.amplifyapp.com.
+    value: ${{ steps.deploy.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - name: Deploy to Amplify
+      id: deploy
+      shell: bash
+      env:
+        APP_ID: ${{ inputs.app-id }}
+        BRANCH: ${{ inputs.branch }}
+        DIR: ${{ inputs.dir }}
+        REGION: ${{ inputs.region }}
+      run: bash "${{ github.action_path }}/../../scripts/amplify-deploy.sh"

@@ -1,0 +1,33 @@
+name: version-check
+description: Fetches a URL and fails unless the JSON it returns reports the expected commit, retrying while a deploy settles.
+inputs:
+  url:
+    description: The URL that returns JSON.
+    required: true
+  expected:
+    description: The value the field must equal, usually the merged commit.
+    required: true
+  field:
+    description: The JSON field to compare.
+    required: false
+    default: commit
+  attempts:
+    description: How many times to try.
+    required: false
+    default: '10'
+  delay:
+    description: Seconds to wait between attempts.
+    required: false
+    default: '15'
+runs:
+  using: composite
+  steps:
+    - name: Check the reported version
+      shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        EXPECTED: ${{ inputs.expected }}
+        FIELD: ${{ inputs.field }}
+        ATTEMPTS: ${{ inputs.attempts }}
+        DELAY: ${{ inputs.delay }}
+      run: bash "${{ github.action_path }}/../../scripts/version-check.sh"

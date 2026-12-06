@@ -7,6 +7,11 @@ Shared CI pieces for the Javanun-Corporation repositories: a branch-policy actio
 - `actions/branch-policy` is a composite action that checks a pull request's source branch. A pull request into the integration branch must come from `<prefix>/...` (default prefixes `feature` and `bugfix`). A pull request into another branch of the chain must come from the branch right before it. A pull request into any other branch passes with a message. The script is `scripts/branch-policy.sh`.
 - `.github/workflows/ai-review.yml` is a reusable workflow that reviews a pull request with Claude or Codex and leaves comments only: it never approves or requests changes. `scripts/review-gate.sh` decides whether it runs, and `prompts/review.md` is the prompt.
 - `scripts/Set-BranchRules.ps1` creates or updates one `<branch>-gate` ruleset per protected branch: pull request required, no approvals needed, no force push, no deletion, no bypass actors, and the required checks `ci` and `branch-policy`. The first branch listed also allows squash merges; the others allow merge commits only.
+- `actions/preflight`, `actions/ssm-outputs`, `actions/amplify-deploy` and `actions/version-check` are composite actions the deploy workflows share. Each runs a script in `scripts/`:
+  - `preflight` fails the job, before anything is built, when a named variable or secret is empty, and names every missing one. Inputs: `vars-json` (pass `${{ toJSON(vars) }}`), `required-vars` (names, one per line) and `secret-flags` (lines `NAME=${{ secrets.NAME != '' }}`).
+  - `ssm-outputs` reads `/beesure/<environment>/outputs/<OutputName>` parameters into a file after the job's AWS login. Inputs: `environment`, `names` (lines `ENV_KEY=OutputName`) and `file` (default `.env`). It fails naming any parameter that does not exist and never prints a value.
+  - `amplify-deploy` stops a pending or running job on the branch, zips a folder, uploads it and starts the deployment, then waits up to 15 minutes for the job. Inputs: `app-id`, `branch`, `dir`, `region`. Output: `url`.
+  - `version-check` fetches a URL and fails unless its JSON field equals the expected value, retrying while a deploy settles. Inputs: `url`, `expected`, `field` (default `commit`), `attempts` (default 10) and `delay` seconds (default 15).
 
 ## Required checks
 
@@ -68,4 +73,4 @@ After a change is merged and the repo owner agrees, move the tag with `git tag -
 
 ## Tests
 
-`bash tests/branch-policy.test.sh`, `bash tests/review-gate.test.sh`, and `Invoke-Pester tests/Set-BranchRules.Tests.ps1` (Pester 5). The `self-test` workflow runs them with shellcheck and actionlint on every pull request, and runs the branch-policy check against this repository with `integration: main`.
+`bash tests/<name>.test.sh` for `branch-policy`, `review-gate`, `preflight`, `ssm-outputs`, `amplify-deploy` and `version-check` (the last four put stub `aws`, `curl`, `zip` and `sleep` first on `PATH`, using `tests/lib-stubs.sh`; they need `jq`), and `Invoke-Pester tests/Set-BranchRules.Tests.ps1` (Pester 5). The `self-test` workflow runs them with shellcheck and actionlint on every pull request, and runs the branch-policy check against this repository with `integration: main`.
