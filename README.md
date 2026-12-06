@@ -64,7 +64,7 @@ The review also skips drafts, pull requests from forks, and promotion pull reque
 
 ## Moving the v1 tag
 
-After a change is merged and Joel agrees, move the tag with `git tag -f v1 && git push -f origin v1`. Never move it without that yes.
+After a change is merged and the repo owner agrees, move the tag with `git tag -f v1 && git push -f origin v1`. Never move it without that yes.
 
 ## Tests
 
