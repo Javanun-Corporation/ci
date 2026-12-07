@@ -2,14 +2,14 @@ name: preflight
 description: Fails before anything is built when a required variable or secret is empty, naming every missing one.
 inputs:
   vars-json:
-    description: The caller's variables as JSON, passed as ${{ toJSON(vars) }}.
+    description: The caller's variables as JSON (pass toJSON(vars) in an expression).
     required: true
   required-vars:
     description: Variable names that must be non-empty, one per line.
     required: false
     default: ''
   secret-flags:
-    description: Lines NAME=${{ secrets.NAME != '' }} for each secret that must exist.
+    description: "Lines NAME=true or NAME=false, one per secret that must exist (pass secrets.NAME != '' in an expression for each)."
     required: false
     default: ''
 runs:

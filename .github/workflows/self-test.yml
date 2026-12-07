@@ -12,6 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: No expressions in action metadata text
+        # The runner evaluates expressions even in descriptions; a composite action cannot see vars or secrets, so one there stops the action from loading.
+        run: |
+          if grep -nE '^\s*description:.*\$\{\{' actions/*/action.yml; then
+            echo "::error::an action.yml description contains an expression"; exit 1
+          fi
       - name: shellcheck
         run: shellcheck scripts/*.sh tests/*.sh
       - name: branch-policy tests
