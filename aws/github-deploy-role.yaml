@@ -558,10 +558,16 @@ Resources:
               - s3:PutLifecycleConfiguration
               - s3:GetBucketCORS
               - s3:PutBucketCORS
-            # The SAM managed artifact bucket, and the buckets the stacks create (the explorer, the report attachments).
+            # The SAM managed artifact bucket, and the buckets the stacks create (the explorer, the report attachments, and the legacy stacks' generated bucket names).
             Resource:
               - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*
               - !Sub arn:${AWS::Partition}:s3:::beesure-*-${Environment}*
+              - !Sub
+                - arn:${AWS::Partition}:s3:::${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:s3:::${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
           - Sid: S3Objects
             Effect: Allow
             Action:
