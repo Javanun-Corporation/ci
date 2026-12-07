@@ -18,6 +18,16 @@ Three pieces keep a compromised workflow from taking over the account:
 - The SAM artifact bucket stack `aws-sam-cli-managed-default` must exist before the first deploy (an administrator runs `sam deploy --resolve-s3` once per account and region, or creates the stack by hand), because SAM creates that bucket with the caller's own credentials and the GitHub role cannot create buckets.
 - Roles that existed before the boundary was introduced have no boundary; add it the first time a deploy touches them.
 
+## Naming rule
+
+Everything an environment's roles may touch is scoped by name, so the environment must be in every name:
+
+- Stacks are `beesure-<component>-<env>` and `fleetbase-<component>-<env>` (for example `beesure-cloud-test`, `fleetbase-webhook-test`). The GitHub role's CloudFormation permissions match `stack/beesure-*-<env>/*` and `stack/fleetbase-*-<env>/*`.
+- Resources the stacks name themselves (functions, queues, topics, alarms, rules, log groups, state machines) are `beesure-<component>-<env>-<name>`; SAM names roles and functions `<stack>-<Logical>-<suffix>`, which also fits. IAM role writes match `role/beesure-*-<env>-*` and `role/fleetbase-*-<env>-*`; buckets match `beesure-*-<env>*`.
+- Stacks that predate this rule are listed in `LegacyStackNames` (dev passes `fleetbase-webhook-stack`) and are allowed by exact stack name, with their resources and roles matched as `<stack>-*`.
+
+Environments are separated by these names only. The boundary allows every non-IAM action on `*`, so a stack role can still reach another environment's resources if both live in one AWS account. A separate AWS account per environment is the stronger option.
+
 ## Parameters
 
 | Parameter | Meaning |
@@ -26,6 +36,7 @@ Three pieces keep a compromised workflow from taking over the account:
 | `CreateOidcProvider` | `true` creates the GitHub OIDC provider (`token.actions.githubusercontent.com`, audience `sts.amazonaws.com`). An AWS account has one, so only the first environment deployed in an account uses `true`. |
 | `GitHubOrg` | The GitHub organization. Default `Javanun-Corporation`. |
 | `Repos` | Comma-separated repository names, at most 8. Default `javanun,navigator-app,BeeSureDemo,beesure-client-app`. A workflow can assume the GitHub role only from one of these repositories, in the GitHub Environment named like `Environment` (`sub` = `repo:<GitHubOrg>/<repo>:environment:<Environment>`). |
+| `LegacyStackNames` | Comma-separated names of stacks that predate the naming rule, at most 2. Default empty, which adds nothing. |
 | `ExtraSecretArns` | Comma-separated Secrets Manager ARNs the roles may also read, for secrets outside `beesure/` such as a database secret RDS manages. Default empty, which adds nothing. |
 
 Outputs: `RoleArn` (the GitHub role; store it as the `AWS_DEPLOY_ROLE_ARN` variable of the GitHub Environment), `CfnExecRoleArn` and `BoundaryPolicyArn`.
@@ -44,4 +55,4 @@ aws cloudformation deploy \
 
 ## Scoping
 
-Each service is scoped by name prefix wherever AWS supports it: `beesure-*` and `fleetbase-*` for stacks, functions, queues, topics, alarms, rules and log groups, `aws-sam-cli-managed-default` for the SAM artifact bucket stack, and `beesure-*` / `fleetbase-*` for the IAM roles stacks create. Where a service has no name-based scoping (API Gateway APIs, Cognito user pools, CloudFront distributions and Amplify apps have generated IDs; list and describe calls take no resource) the statement uses the narrowest resource AWS accepts and says why in a comment. The prefixes carry no environment, so one account holding two environments would share them; give each environment its own account or its own stack name prefix.
+Each service is scoped by name wherever AWS supports it, using the naming rule above; the SAM artifact bucket stack `aws-sam-cli-managed-default` is shared. A change set ARN holds no stack name, so `cloudformation:DescribeChangeSet` by ARN is the one CloudFormation permission that is not scoped to the environment. Where a service has no name-based scoping (API Gateway APIs, Cognito user pools, CloudFront distributions and Amplify apps have generated IDs; list and describe calls take no resource) the statement uses the narrowest resource AWS accepts and says why in a comment. See the naming rule above for how environments are kept apart.

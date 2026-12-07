@@ -20,6 +20,10 @@ Parameters:
     Type: CommaDelimitedList
     Default: javanun,navigator-app,BeeSureDemo,beesure-client-app
     Description: The repositories whose workflows may assume the GitHub role (at most 8).
+  LegacyStackNames:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Stacks that predate the beesure-<component>-<env> and fleetbase-<component>-<env> naming and are still deployed by this environment (dev passes fleetbase-webhook-stack). At most 2. Empty adds nothing.
   ExtraSecretArns:
     Type: CommaDelimitedList
     Default: ''
@@ -103,8 +107,14 @@ Resources:
               - cloudformation:DeleteStack
               - cloudformation:CreateChangeSet
             Resource:
-              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/beesure-*/*
-              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/fleetbase-*/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/beesure-*-${Environment}/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/fleetbase-*-${Environment}/*
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
             # A deploy only runs when it names the execution role, so the stack never acts with this role's own permissions.
             Condition:
               StringEquals:
@@ -126,8 +136,14 @@ Resources:
               - cloudformation:TagResource
               - cloudformation:UntagResource
             Resource:
-              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/beesure-*/*
-              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/fleetbase-*/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/beesure-*-${Environment}/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/fleetbase-*-${Environment}/*
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
               - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
           - Sid: CloudFormationSamManagedStack
             Effect: Allow
@@ -139,11 +155,8 @@ Resources:
             Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
           - Sid: CloudFormationChangeSetsByArn
             Effect: Allow
-            Action:
-              - cloudformation:DescribeChangeSet
-              - cloudformation:ExecuteChangeSet
-              - cloudformation:DeleteChangeSet
-            # A change set addressed by its ARN is checked against the change set, not its stack. Only stacks with the prefixes above can have one created.
+            Action: cloudformation:DescribeChangeSet
+            # A change set ARN holds no stack name (arn:...:changeSet/<name>/<id>), so it cannot be scoped to an environment; only reading is allowed this way. Executing or deleting a change set is checked against its stack above.
             Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/*/*
           - Sid: CloudFormationTransforms
             Effect: Allow
@@ -252,6 +265,7 @@ Resources:
                 aws:SourceAccount: !Ref AWS::AccountId
       ManagedPolicyArns:
         - !Ref CfnExecServicesPolicy
+        - !Ref CfnExecOpsPolicy
         - !Ref CfnExecDataPolicy
         - !Ref CfnExecAccessPolicy
 
@@ -272,9 +286,9 @@ Resources:
               - sts:AssumeRole
             Resource: '*'
 
-  # IAM allows 6,144 characters per managed policy, so the execution role's permissions are split in three.
+  # IAM allows 6,144 characters per managed policy, so the execution role's permissions are split in four.
 
-  # Compute and messaging resources the stacks create.
+  # Lambda, API Gateway, SQS and SNS resources the stacks create.
   CfnExecServicesPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
@@ -309,8 +323,14 @@ Resources:
               - lambda:UntagResource
               - lambda:ListTags
             Resource:
-              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:beesure-*
-              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fleetbase-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
           - Sid: LambdaEventSourceMappings
             Effect: Allow
             Action:
@@ -321,8 +341,14 @@ Resources:
             # A mapping's ID is a random UUID, so it cannot be scoped by name; a mapping can only target the functions above.
             Resource:
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
-              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:beesure-*
-              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fleetbase-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
           - Sid: ApiGateway
             Effect: Allow
             Action:
@@ -350,8 +376,8 @@ Resources:
               - sqs:UntagQueue
               - sqs:ListQueueTags
             Resource:
-              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:beesure-*
-              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:fleetbase-*
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:fleetbase-*-${Environment}-*
           - Sid: Sns
             Effect: Allow
             Action:
@@ -367,8 +393,17 @@ Resources:
               - sns:UntagResource
               - sns:ListTagsForResource
             Resource:
-              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:beesure-*
-              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:fleetbase-*
+              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:fleetbase-*-${Environment}-*
+
+  # State machines, EventBridge rules, logs and alarms.
+  CfnExecOpsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub beesure-cfn-exec-${Environment}-ops
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
           - Sid: StepFunctions
             Effect: Allow
             Action:
@@ -379,7 +414,7 @@ Resources:
               - states:TagResource
               - states:UntagResource
               - states:ListTagsForResource
-            Resource: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:beesure-*
+            Resource: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:beesure-*-${Environment}-*
           - Sid: EventBridgeRules
             Effect: Allow
             Action:
@@ -394,8 +429,8 @@ Resources:
               - events:TagResource
               - events:UntagResource
             Resource:
-              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/beesure-*
-              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/fleetbase-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/fleetbase-*-${Environment}-*
           - Sid: LogGroups
             Effect: Allow
             Action:
@@ -410,10 +445,16 @@ Resources:
               - logs:ListTagsForResource
               - logs:ListTagsLogGroup
             Resource:
-              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/beesure-*
-              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fleetbase-*
-              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:beesure-*
-              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:fleetbase-*
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:fleetbase-*-${Environment}-*
           - Sid: Alarms
             Effect: Allow
             Action:
@@ -423,8 +464,14 @@ Resources:
               - cloudwatch:UntagResource
               - cloudwatch:ListTagsForResource
             Resource:
-              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:beesure-*
-              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:fleetbase-*
+              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
           - Sid: DescribeNoResourceLevel
             Effect: Allow
             Action:
@@ -503,7 +550,7 @@ Resources:
             # The SAM managed artifact bucket, and the buckets the stacks create (the explorer, the report attachments).
             Resource:
               - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*
-              - !Sub arn:${AWS::Partition}:s3:::beesure-*
+              - !Sub arn:${AWS::Partition}:s3:::beesure-*-${Environment}*
           - Sid: S3Objects
             Effect: Allow
             Action:
@@ -513,7 +560,7 @@ Resources:
             # Lambda reads function code from the SAM artifact bucket while CloudFormation creates the function.
             Resource:
               - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*/*
-              - !Sub arn:${AWS::Partition}:s3:::beesure-*/*
+              - !Sub arn:${AWS::Partition}:s3:::beesure-*-${Environment}*/*
           - Sid: CloudFront
             Effect: Allow
             Action:
@@ -538,7 +585,7 @@ Resources:
             Resource:
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:origin-access-control/*
-              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/beesure-*
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/beesure-*-${Environment}-*
           - Sid: CloudFrontCreate
             Effect: Allow
             Action:
@@ -594,8 +641,14 @@ Resources:
               - iam:CreateRole
               - iam:PutRolePermissionsBoundary
             Resource:
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
             Condition:
               StringEquals:
                 iam:PermissionsBoundary: !Ref StackBoundaryPolicy
@@ -615,14 +668,26 @@ Resources:
               - iam:TagRole
               - iam:UntagRole
             Resource:
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
           - Sid: PassStackRoles
             Effect: Allow
             Action: iam:PassRole
             Resource:
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
             Condition:
               StringEquals:
                 iam:PassedToService:
@@ -658,7 +723,7 @@ Resources:
               - kms:CreateAlias
               - kms:UpdateAlias
               - kms:DeleteAlias
-            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/beesure-*
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/beesure-*-${Environment}*
           - Sid: KmsCreateKeyOnlyForThisEnvironment
             Effect: Allow
             Action:
