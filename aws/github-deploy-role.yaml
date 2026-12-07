@@ -330,9 +330,16 @@ Resources:
               - lambda:UpdateFunctionUrlConfig
               - lambda:DeleteFunctionUrlConfig
               - lambda:GetFunctionUrlConfig
+              - lambda:GetFunctionCodeSigningConfig
+              - lambda:GetFunctionRecursionConfig
+              - lambda:GetRuntimeManagementConfig
               - lambda:TagResource
               - lambda:UntagResource
               - lambda:ListTags
+              - lambda:PutFunctionEventInvokeConfig
+              - lambda:UpdateFunctionEventInvokeConfig
+              - lambda:DeleteFunctionEventInvokeConfig
+              - lambda:GetFunctionEventInvokeConfig
             Resource:
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:beesure-*-${Environment}-*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fleetbase-*-${Environment}-*
@@ -349,6 +356,10 @@ Resources:
               - lambda:UpdateEventSourceMapping
               - lambda:DeleteEventSourceMapping
               - lambda:GetEventSourceMapping
+              # Stack tags reach the mappings too.
+              - lambda:TagResource
+              - lambda:UntagResource
+              - lambda:ListTags
             # A mapping's ID is a random UUID, so it cannot be scoped by name; a mapping can only target the functions above.
             Resource:
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
@@ -399,9 +410,11 @@ Resources:
               - sns:Subscribe
               - sns:Unsubscribe
               - sns:GetSubscriptionAttributes
+              - sns:SetSubscriptionAttributes
               - sns:ListSubscriptionsByTopic
               - sns:TagResource
               - sns:UntagResource
+              - sns:GetDataProtectionPolicy
               - sns:ListTagsForResource
             Resource:
               - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:beesure-*-${Environment}-*
@@ -432,6 +445,7 @@ Resources:
               - events:PutRule
               - events:DeleteRule
               - events:DescribeRule
+              - events:ListTagsForResource
               - events:EnableRule
               - events:DisableRule
               - events:PutTargets
@@ -450,6 +464,7 @@ Resources:
               - logs:PutRetentionPolicy
               - logs:DeleteRetentionPolicy
               - logs:PutMetricFilter
+              - logs:DescribeIndexPolicies
               - logs:DeleteMetricFilter
               - logs:TagResource
               - logs:UntagResource
@@ -557,6 +572,17 @@ Resources:
               - s3:GetLifecycleConfiguration
               - s3:PutLifecycleConfiguration
               - s3:GetBucketCORS
+              # CloudFormation reads every bucket setting on update, set or not.
+              - s3:GetBucket*
+              - s3:GetAccelerateConfiguration
+              - s3:GetAnalyticsConfiguration
+              - s3:GetInventoryConfiguration
+              - s3:GetMetricsConfiguration
+              - s3:GetIntelligentTieringConfiguration
+              - s3:GetReplicationConfiguration
+              - s3:ListTagsForResource
+              - s3:TagResource
+              - s3:UntagResource
               - s3:PutBucketCORS
             # The SAM managed artifact bucket, and the buckets the stacks create (the explorer, the report attachments, and the legacy stacks' generated bucket names).
             Resource:
@@ -788,9 +814,18 @@ Resources:
                 aws:TagKeys: beesure-environment
               StringNotEquals:
                 aws:ResourceTag/beesure-environment: !Ref Environment
+          - Sid: ReadTheBoundary
+            Effect: Allow
+            Action:
+              - iam:GetPolicy
+              - iam:GetPolicyVersion
+            Resource: !Ref StackBoundaryPolicy
           - Sid: NeverChangeTheDeployRolesOrTheBoundary
             Effect: Deny
-            Action: iam:*
+            # Reading stays allowed: CloudFormation reads the boundary policy when it sets it on a role.
+            NotAction:
+              - iam:Get*
+              - iam:List*
             Resource:
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-github-deploy-*
               - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-cfn-exec-*
