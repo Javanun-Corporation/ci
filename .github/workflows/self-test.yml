@@ -18,12 +18,27 @@ jobs:
         run: bash tests/branch-policy.test.sh
       - name: review-gate tests
         run: bash tests/review-gate.test.sh
+      - name: preflight tests
+        run: bash tests/preflight.test.sh
+      - name: ssm-outputs tests
+        run: bash tests/ssm-outputs.test.sh
+      - name: amplify-deploy tests
+        run: bash tests/amplify-deploy.test.sh
+      - name: version-check tests
+        run: bash tests/version-check.test.sh
       - name: Pester tests
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
           Import-Module Pester -RequiredVersion 5.7.1
           Invoke-Pester -Path tests/Set-BranchRules.Tests.ps1 -Output Detailed -CI
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: cfn-lint
+        run: |
+          pip install cfn-lint
+          cfn-lint aws/*.yaml
       - name: actionlint
         run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12

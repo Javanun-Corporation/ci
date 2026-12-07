@@ -1,0 +1,23 @@
+name: ssm-outputs
+description: Reads an environment's /beesure/<environment>/outputs/* SSM parameters into a .env file. Run it after the job's AWS login.
+inputs:
+  environment:
+    description: The environment name (dev, test or live).
+    required: true
+  names:
+    description: Lines ENV_KEY=OutputName, one per value to write.
+    required: true
+  file:
+    description: The file the ENV_KEY=value lines are appended to.
+    required: false
+    default: .env
+runs:
+  using: composite
+  steps:
+    - name: Read the SSM outputs
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        NAMES: ${{ inputs.names }}
+        FILE: ${{ inputs.file }}
+      run: bash "${{ github.action_path }}/../../scripts/ssm-outputs.sh"

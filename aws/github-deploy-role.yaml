@@ -1,0 +1,801 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  The roles GitHub Actions workflows use to deploy one environment. A GitHub role (assumed through OIDC) starts CloudFormation deploys and hands them to a
+  separate execution role, which creates the resources; stack roles are capped by a permissions boundary. Deploy it once per AWS account and environment.
+
+Parameters:
+  Environment:
+    Type: String
+    Description: The environment these roles deploy. It names the roles, the SSM and Secrets Manager paths they may use, and the GitHub Environment allowed to assume the GitHub role.
+    AllowedValues: [dev, test, live]
+  CreateOidcProvider:
+    Type: String
+    Description: An account has one GitHub OIDC provider. Use true in the first environment deployed in an account and false in the others.
+    AllowedValues: ['true', 'false']
+  GitHubOrg:
+    Type: String
+    Default: Javanun-Corporation
+    Description: The GitHub organization that owns the repositories.
+  Repos:
+    Type: CommaDelimitedList
+    Default: javanun,navigator-app,BeeSureDemo,beesure-client-app
+    Description: The repositories whose workflows may assume the GitHub role (at most 8).
+  LegacyStackNames:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Stacks that predate the beesure-<component>-<env> and fleetbase-<component>-<env> naming and are still deployed by this environment (dev passes fleetbase-webhook-stack). At most 2. Empty adds nothing.
+  RequireBoundaryOnRoleWrites:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: When true, the execution role may change the policies and trust of a stack role only if that role already carries the permissions boundary. Use false only for the first deploy over roles that predate the boundary, then update this stack back to true.
+  ExtraSecretArns:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Extra Secrets Manager secret ARNs the roles may read, for secrets that do not live under beesure/ (for example a database secret that RDS manages). Empty adds nothing.
+
+Conditions:
+  MakeOidcProvider: !Equals [!Ref CreateOidcProvider, 'true']
+  RequireBoundary: !Equals [!Ref RequireBoundaryOnRoleWrites, 'true']
+  HasExtraSecrets: !Not [!Equals [!Join ['', !Ref ExtraSecretArns], '']]
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  # The role workflows assume. It can start CloudFormation deploys and pass only CfnExecRole to them; it has no other IAM permission.
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub beesure-github-deploy-${Environment}
+      Description: !Sub Assumed by GitHub Actions workflows running in the ${Environment} GitHub Environment.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - MakeOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # One entry per repository: repo:<org>/<repo>:environment:<env>. CloudFormation cannot map over a list without a transform, so there are
+                # 8 slots (up to 8 repositories). The list is padded with empty names, so unused slots read repo:<org>/:environment:<env>, which no repository can match.
+                token.actions.githubusercontent.com:sub:
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [2, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [3, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [4, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [5, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [6, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}/${Repo}:environment:${Environment}
+                    - Repo: !Select [7, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+      ManagedPolicyArns:
+        - !Ref GitHubDeployPolicy
+
+  GitHubDeployPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub beesure-github-deploy-${Environment}
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CloudFormationDeployThroughTheExecutionRole
+            Effect: Allow
+            Action:
+              - cloudformation:CreateStack
+              - cloudformation:UpdateStack
+              - cloudformation:DeleteStack
+              - cloudformation:CreateChangeSet
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/beesure-*-${Environment}/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/fleetbase-*-${Environment}/*
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+            # A deploy only runs when it names the execution role, so the stack never acts with this role's own permissions.
+            Condition:
+              StringEquals:
+                cloudformation:RoleARN: !GetAtt CfnExecRole.Arn
+          - Sid: CloudFormationStacks
+            Effect: Allow
+            Action:
+              - cloudformation:DescribeStacks
+              - cloudformation:DescribeStackEvents
+              - cloudformation:DescribeStackResource
+              - cloudformation:DescribeStackResources
+              - cloudformation:ListStackResources
+              - cloudformation:GetTemplate
+              - cloudformation:GetTemplateSummary
+              - cloudformation:DescribeChangeSet
+              - cloudformation:ExecuteChangeSet
+              - cloudformation:DeleteChangeSet
+              - cloudformation:ListChangeSets
+              - cloudformation:TagResource
+              - cloudformation:UntagResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/beesure-*-${Environment}/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/fleetbase-*-${Environment}/*
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${L}/*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
+          - Sid: CloudFormationSamManagedStack
+            Effect: Allow
+            Action:
+              # SAM creates or updates its artifact bucket stack with the caller's own credentials.
+              - cloudformation:CreateStack
+              - cloudformation:UpdateStack
+              - cloudformation:CreateChangeSet
+            Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
+          - Sid: CloudFormationChangeSetsByArn
+            Effect: Allow
+            Action: cloudformation:DescribeChangeSet
+            # A change set ARN holds no stack name (arn:...:changeSet/<name>/<id>), so it cannot be scoped to an environment; only reading is allowed this way. Executing or deleting a change set is checked against its stack above.
+            Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/*/*
+          - Sid: CloudFormationTransforms
+            Effect: Allow
+            Action: cloudformation:CreateChangeSet
+            # SAM templates are processed by the Serverless transform, which needs permission on the transform itself.
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/LanguageExtensions
+          - Sid: CloudFormationNoResourceLevel
+            Effect: Allow
+            Action:
+              - cloudformation:ValidateTemplate
+              - cloudformation:ListStacks
+              - cloudformation:GetTemplateSummary
+            # These have no resource-level permissions, so they need *.
+            Resource: '*'
+          - Sid: PassOnlyTheExecutionRole
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt CfnExecRole.Arn
+            Condition:
+              StringEquals:
+                iam:PassedToService: cloudformation.amazonaws.com
+          - Sid: S3ArtifactAndExplorerBuckets
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+              - s3:DeleteObject
+              - s3:ListBucket
+              - s3:GetBucketLocation
+            Resource:
+              - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*
+              - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*/*
+              - !Sub arn:${AWS::Partition}:s3:::beesure-cloud-${Environment}-explorer
+              - !Sub arn:${AWS::Partition}:s3:::beesure-cloud-${Environment}-explorer/*
+          - Sid: CloudFrontInvalidation
+            Effect: Allow
+            Action:
+              - cloudfront:CreateInvalidation
+              - cloudfront:GetInvalidation
+            # Distribution IDs are generated, so they cannot be scoped by name.
+            Resource: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+          - Sid: AmplifyDeployments
+            Effect: Allow
+            Action:
+              - amplify:CreateDeployment
+              - amplify:StartDeployment
+              - amplify:StopJob
+              - amplify:GetJob
+              - amplify:ListJobs
+            # Amplify app IDs are generated, so they cannot be scoped by name.
+            Resource:
+              - !Sub arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/*
+              - !Sub arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/*/branches/*
+              - !Sub arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/*/branches/*/jobs/*
+          - Sid: SsmRead
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParameters
+              - ssm:GetParametersByPath
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/beesure/${Environment}/*
+          - Sid: SsmWriteOutputsAndDeployedCommits
+            Effect: Allow
+            Action:
+              - ssm:PutParameter
+              - ssm:DeleteParameter
+              - ssm:AddTagsToResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/beesure/${Environment}/outputs/*
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/beesure/${Environment}/deployed/*
+          - Sid: SecretsManagerRead
+            Effect: Allow
+            Action:
+              - secretsmanager:GetSecretValue
+              - secretsmanager:DescribeSecret
+            Resource:
+              - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:beesure/${Environment}/*
+              - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:beesure/*/${Environment}/*
+          - !If
+            - HasExtraSecrets
+            - Sid: SecretsManagerReadExtraSecrets
+              Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+                - secretsmanager:DescribeSecret
+              Resource: !Ref ExtraSecretArns
+            - !Ref AWS::NoValue
+
+  # The role CloudFormation uses to create and change the stacks' resources. Only the CloudFormation service can assume it.
+  CfnExecRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub beesure-cfn-exec-${Environment}
+      Description: !Sub Used by CloudFormation to deploy the ${Environment} stacks.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      ManagedPolicyArns:
+        - !Ref CfnExecServicesPolicy
+        - !Ref CfnExecOpsPolicy
+        - !Ref CfnExecDataPolicy
+        - !Ref CfnExecAccessPolicy
+
+  # Roles that stacks create get this as their permissions boundary: they keep their service access but can never change IAM.
+  StackBoundaryPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub beesure-stack-boundary-${Environment}
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EverythingExceptIdentityChanges
+            Effect: Allow
+            NotAction:
+              - iam:*
+              - organizations:*
+              - account:*
+              - sts:AssumeRole
+            Resource: '*'
+
+  # IAM allows 6,144 characters per managed policy, so the execution role's permissions are split in four.
+
+  # Lambda, API Gateway, SQS and SNS resources the stacks create.
+  CfnExecServicesPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub beesure-cfn-exec-${Environment}-services
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: LambdaFunctions
+            Effect: Allow
+            Action:
+              - lambda:CreateFunction
+              - lambda:DeleteFunction
+              - lambda:GetFunction
+              - lambda:GetFunctionConfiguration
+              - lambda:UpdateFunctionCode
+              - lambda:UpdateFunctionConfiguration
+              - lambda:PublishVersion
+              - lambda:CreateAlias
+              - lambda:UpdateAlias
+              - lambda:DeleteAlias
+              - lambda:GetAlias
+              - lambda:AddPermission
+              - lambda:RemovePermission
+              - lambda:GetPolicy
+              - lambda:PutFunctionConcurrency
+              - lambda:DeleteFunctionConcurrency
+              - lambda:CreateFunctionUrlConfig
+              - lambda:UpdateFunctionUrlConfig
+              - lambda:DeleteFunctionUrlConfig
+              - lambda:GetFunctionUrlConfig
+              - lambda:TagResource
+              - lambda:UntagResource
+              - lambda:ListTags
+            Resource:
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+          - Sid: LambdaEventSourceMappings
+            Effect: Allow
+            Action:
+              - lambda:CreateEventSourceMapping
+              - lambda:UpdateEventSourceMapping
+              - lambda:DeleteEventSourceMapping
+              - lambda:GetEventSourceMapping
+            # A mapping's ID is a random UUID, so it cannot be scoped by name; a mapping can only target the functions above.
+            Resource:
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+          - Sid: ApiGateway
+            Effect: Allow
+            Action:
+              - apigateway:GET
+              - apigateway:POST
+              - apigateway:PUT
+              - apigateway:PATCH
+              - apigateway:DELETE
+            # API IDs are generated, so they cannot be scoped by name prefix; the paths limit this to REST and HTTP APIs and their tags.
+            Resource:
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/*
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
+          - Sid: Sqs
+            Effect: Allow
+            Action:
+              - sqs:CreateQueue
+              - sqs:DeleteQueue
+              - sqs:GetQueueAttributes
+              - sqs:SetQueueAttributes
+              - sqs:GetQueueUrl
+              - sqs:TagQueue
+              - sqs:UntagQueue
+              - sqs:ListQueueTags
+            Resource:
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:fleetbase-*-${Environment}-*
+          - Sid: Sns
+            Effect: Allow
+            Action:
+              - sns:CreateTopic
+              - sns:DeleteTopic
+              - sns:GetTopicAttributes
+              - sns:SetTopicAttributes
+              - sns:Subscribe
+              - sns:Unsubscribe
+              - sns:GetSubscriptionAttributes
+              - sns:ListSubscriptionsByTopic
+              - sns:TagResource
+              - sns:UntagResource
+              - sns:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:fleetbase-*-${Environment}-*
+
+  # State machines, EventBridge rules, logs and alarms.
+  CfnExecOpsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub beesure-cfn-exec-${Environment}-ops
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: StepFunctions
+            Effect: Allow
+            Action:
+              - states:CreateStateMachine
+              - states:UpdateStateMachine
+              - states:DeleteStateMachine
+              - states:DescribeStateMachine
+              - states:TagResource
+              - states:UntagResource
+              - states:ListTagsForResource
+            Resource: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:beesure-*-${Environment}-*
+          - Sid: EventBridgeRules
+            Effect: Allow
+            Action:
+              - events:PutRule
+              - events:DeleteRule
+              - events:DescribeRule
+              - events:EnableRule
+              - events:DisableRule
+              - events:PutTargets
+              - events:RemoveTargets
+              - events:ListTargetsByRule
+              - events:TagResource
+              - events:UntagResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/fleetbase-*-${Environment}-*
+          - Sid: LogGroups
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:DeleteLogGroup
+              - logs:PutRetentionPolicy
+              - logs:DeleteRetentionPolicy
+              - logs:PutMetricFilter
+              - logs:DeleteMetricFilter
+              - logs:TagResource
+              - logs:UntagResource
+              - logs:ListTagsForResource
+              - logs:ListTagsLogGroup
+            Resource:
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:fleetbase-*-${Environment}-*
+          - Sid: Alarms
+            Effect: Allow
+            Action:
+              - cloudwatch:PutMetricAlarm
+              - cloudwatch:DeleteAlarms
+              - cloudwatch:TagResource
+              - cloudwatch:UntagResource
+              - cloudwatch:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+          - Sid: DescribeNoResourceLevel
+            Effect: Allow
+            Action:
+              - lambda:ListFunctions
+              - lambda:ListEventSourceMappings
+              - logs:DescribeLogGroups
+              - logs:DescribeMetricFilters
+              - cloudwatch:DescribeAlarms
+              - cloudfront:ListDistributions
+              - cloudfront:ListOriginAccessControls
+              - cloudfront:ListFunctions
+            # List and describe calls have no usable resource-level permissions.
+            Resource: '*'
+
+  # Cognito, S3, CloudFront, SSM and Secrets Manager resources.
+  CfnExecDataPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub beesure-cfn-exec-${Environment}-data
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CognitoUserPools
+            Effect: Allow
+            Action:
+              - cognito-idp:DescribeUserPool
+              - cognito-idp:UpdateUserPool
+              - cognito-idp:DeleteUserPool
+              - cognito-idp:CreateUserPoolClient
+              - cognito-idp:DescribeUserPoolClient
+              - cognito-idp:UpdateUserPoolClient
+              - cognito-idp:DeleteUserPoolClient
+              - cognito-idp:CreateUserPoolDomain
+              - cognito-idp:UpdateUserPoolDomain
+              - cognito-idp:DeleteUserPoolDomain
+              - cognito-idp:CreateIdentityProvider
+              - cognito-idp:UpdateIdentityProvider
+              - cognito-idp:DeleteIdentityProvider
+              - cognito-idp:DescribeIdentityProvider
+              - cognito-idp:SetUserPoolMfaConfig
+              - cognito-idp:TagResource
+              - cognito-idp:UntagResource
+            # User pool IDs are generated, so they cannot be scoped by name.
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+          - Sid: CognitoNoResourceLevel
+            Effect: Allow
+            Action:
+              - cognito-idp:CreateUserPool
+              - cognito-idp:DescribeUserPoolDomain
+            # These two take no user pool ARN.
+            Resource: '*'
+          - Sid: S3Buckets
+            Effect: Allow
+            Action:
+              - s3:CreateBucket
+              - s3:DeleteBucket
+              - s3:ListBucket
+              - s3:GetBucketLocation
+              - s3:GetBucketPolicy
+              - s3:PutBucketPolicy
+              - s3:DeleteBucketPolicy
+              - s3:GetBucketTagging
+              - s3:PutBucketTagging
+              - s3:GetBucketVersioning
+              - s3:PutBucketVersioning
+              - s3:GetBucketPublicAccessBlock
+              - s3:PutBucketPublicAccessBlock
+              - s3:GetEncryptionConfiguration
+              - s3:PutEncryptionConfiguration
+              - s3:GetBucketOwnershipControls
+              - s3:PutBucketOwnershipControls
+              - s3:GetLifecycleConfiguration
+              - s3:PutLifecycleConfiguration
+              - s3:GetBucketCORS
+              - s3:PutBucketCORS
+            # The SAM managed artifact bucket, and the buckets the stacks create (the explorer, the report attachments).
+            Resource:
+              - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*
+              - !Sub arn:${AWS::Partition}:s3:::beesure-*-${Environment}*
+          - Sid: S3Objects
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+              - s3:DeleteObject
+            # Lambda reads function code from the SAM artifact bucket while CloudFormation creates the function.
+            Resource:
+              - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*/*
+              - !Sub arn:${AWS::Partition}:s3:::beesure-*-${Environment}*/*
+          - Sid: CloudFront
+            Effect: Allow
+            Action:
+              - cloudfront:GetDistribution
+              - cloudfront:GetDistributionConfig
+              - cloudfront:UpdateDistribution
+              - cloudfront:DeleteDistribution
+              - cloudfront:CreateInvalidation
+              - cloudfront:TagResource
+              - cloudfront:UntagResource
+              - cloudfront:ListTagsForResource
+              - cloudfront:GetOriginAccessControl
+              - cloudfront:GetOriginAccessControlConfig
+              - cloudfront:UpdateOriginAccessControl
+              - cloudfront:DeleteOriginAccessControl
+              - cloudfront:DescribeFunction
+              - cloudfront:GetFunction
+              - cloudfront:UpdateFunction
+              - cloudfront:PublishFunction
+              - cloudfront:DeleteFunction
+            # Distribution and access control IDs are generated; functions are scoped by the beesure name prefix.
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:origin-access-control/*
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/beesure-*-${Environment}-*
+          - Sid: CloudFrontCreate
+            Effect: Allow
+            Action:
+              - cloudfront:CreateDistribution
+              - cloudfront:CreateOriginAccessControl
+              - cloudfront:CreateFunction
+            # Creating takes no resource ARN.
+            Resource: '*'
+          - Sid: SsmRead
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParameters
+              - ssm:GetParametersByPath
+            # For dynamic references in templates.
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/beesure/${Environment}/*
+          - Sid: SecretsManagerStackSecrets
+            Effect: Allow
+            Action:
+              - secretsmanager:CreateSecret
+              - secretsmanager:UpdateSecret
+              - secretsmanager:DeleteSecret
+              - secretsmanager:DescribeSecret
+              - secretsmanager:GetSecretValue
+              - secretsmanager:GetResourcePolicy
+              - secretsmanager:TagResource
+              - secretsmanager:UntagResource
+            # The stacks create their own secrets and read them through dynamic references.
+            Resource:
+              - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:beesure/${Environment}/*
+              - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:beesure/*/${Environment}/*
+          - !If
+            - HasExtraSecrets
+            - Sid: SecretsManagerReadExtraSecrets
+              Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+                - secretsmanager:DescribeSecret
+              Resource: !Ref ExtraSecretArns
+            - !Ref AWS::NoValue
+
+  # IAM roles for the stacks (always with the boundary), KMS keys of this environment, and the explicit denies that protect the deploy roles.
+  CfnExecAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub beesure-cfn-exec-${Environment}-access
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CreateStackRolesOnlyWithTheBoundary
+            Effect: Allow
+            Action:
+              - iam:CreateRole
+              - iam:PutRolePermissionsBoundary
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+            Condition:
+              StringEquals:
+                iam:PermissionsBoundary: !Ref StackBoundaryPolicy
+          - Sid: ReadAndTagStackRoles
+            Effect: Allow
+            Action:
+              - iam:GetRole
+              - iam:DeleteRole
+              - iam:GetRolePolicy
+              - iam:ListRolePolicies
+              - iam:ListAttachedRolePolicies
+              - iam:TagRole
+              - iam:UntagRole
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+          - Sid: WriteStackRolePolicies
+            Effect: Allow
+            Action:
+              - iam:PutRolePolicy
+              - iam:DeleteRolePolicy
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+              - iam:UpdateAssumeRolePolicy
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+            # While RequireBoundaryOnRoleWrites is true, only roles that already carry the boundary can be changed.
+            Condition: !If
+              - RequireBoundary
+              - StringEquals:
+                  iam:PermissionsBoundary: !Ref StackBoundaryPolicy
+              - !Ref AWS::NoValue
+          - Sid: PassStackRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+            Condition:
+              StringEquals:
+                iam:PassedToService:
+                  - lambda.amazonaws.com
+                  - apigateway.amazonaws.com
+                  - states.amazonaws.com
+          - Sid: KmsManageKeysOfThisEnvironment
+            Effect: Allow
+            Action:
+              - kms:DescribeKey
+              - kms:GetKeyPolicy
+              - kms:PutKeyPolicy
+              - kms:EnableKeyRotation
+              - kms:DisableKeyRotation
+              - kms:GetKeyRotationStatus
+              - kms:UpdateKeyDescription
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+              - kms:ListResourceTags
+              - kms:CreateAlias
+              - kms:UpdateAlias
+              - kms:DeleteAlias
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            # Key IDs are generated, so keys are matched by tag: only keys tagged with this environment can be managed. Templates must tag their keys.
+            Condition:
+              StringEquals:
+                aws:ResourceTag/beesure-environment: !Ref Environment
+          - Sid: KmsTagKeysOfThisEnvironment
+            Effect: Allow
+            Action:
+              - kms:TagResource
+              - kms:UntagResource
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/beesure-environment: !Ref Environment
+              # If the request sets the environment tag, it must set this environment.
+              StringEqualsIfExists:
+                aws:RequestTag/beesure-environment: !Ref Environment
+          - Sid: KmsAliases
+            Effect: Allow
+            Action:
+              - kms:CreateAlias
+              - kms:UpdateAlias
+              - kms:DeleteAlias
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/beesure-*-${Environment}*
+          - Sid: KmsCreateKeyOnlyForThisEnvironment
+            Effect: Allow
+            Action: kms:CreateKey
+            # CreateKey has no resource-level permissions, so the request tag is the only handle.
+            Resource: '*'
+            Condition:
+              StringEquals:
+                aws:RequestTag/beesure-environment: !Ref Environment
+          - Sid: NeverRetagKeysOfOtherEnvironments
+            Effect: Deny
+            Action:
+              - kms:TagResource
+              - kms:UntagResource
+            Resource: '*'
+            Condition:
+              ForAnyValue:StringEquals:
+                aws:TagKeys: beesure-environment
+              StringNotEquals:
+                aws:ResourceTag/beesure-environment: !Ref Environment
+          - Sid: NeverChangeTheDeployRolesOrTheBoundary
+            Effect: Deny
+            Action: iam:*
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-github-deploy-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-cfn-exec-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/beesure-stack-boundary-*
+          - Sid: NeverRemoveABoundary
+            Effect: Deny
+            Action: iam:DeleteRolePermissionsBoundary
+            Resource: '*'
+
+Outputs:
+  RoleArn:
+    Description: The GitHub role the deploy workflows assume. Store it as the AWS_DEPLOY_ROLE_ARN variable of the GitHub Environment.
+    Value: !GetAtt GitHubDeployRole.Arn
+  CfnExecRoleArn:
+    Description: The role CloudFormation runs the deploys as. Pass it to sam deploy as --role-arn.
+    Value: !GetAtt CfnExecRole.Arn
+  BoundaryPolicyArn:
+    Description: The permissions boundary every stack role must carry. Pass it to the templates' PermissionsBoundaryArn parameter.
+    Value: !Ref StackBoundaryPolicy

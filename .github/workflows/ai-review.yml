@@ -18,7 +18,8 @@ permissions:
 
 jobs:
   gate:
-    runs-on: ubuntu-latest
+    # The PC runner is persistent, so only private repos' own-branch PRs may use it; public repos and forks always run on GitHub.
+    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'main-pc' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && '["self-hosted","linux","main-pc"]' || '["ubuntu-latest"]') }}
     outputs:
       run: ${{ steps.gate.outputs.run }}
       agent: ${{ steps.gate.outputs.agent }}
@@ -68,7 +69,7 @@ jobs:
   claude:
     needs: gate
     if: needs.gate.outputs.run == 'true' && needs.gate.outputs.agent == 'claude'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'main-pc' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && '["self-hosted","linux","main-pc"]' || '["ubuntu-latest"]') }}
     steps:
       - name: Check out the pull request
         uses: actions/checkout@v5
@@ -85,7 +86,7 @@ jobs:
   codex:
     needs: gate
     if: needs.gate.outputs.run == 'true' && needs.gate.outputs.agent == 'codex'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'main-pc' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && '["self-hosted","linux","main-pc"]' || '["ubuntu-latest"]') }}
     permissions:
       contents: read
     outputs:
@@ -115,7 +116,7 @@ jobs:
   codex-post:
     needs: [gate, codex]
     if: needs.gate.outputs.run == 'true' && needs.gate.outputs.agent == 'codex' && needs.codex.outputs.final_message != ''
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER == 'main-pc' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && '["self-hosted","linux","main-pc"]' || '["ubuntu-latest"]') }}
     permissions:
       issues: write
       pull-requests: write
