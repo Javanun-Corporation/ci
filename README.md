@@ -12,6 +12,7 @@ Shared CI pieces for the Javanun-Corporation repositories: a branch-policy actio
   - `ssm-outputs` reads `/beesure/<environment>/outputs/<OutputName>` parameters into a file after the job's AWS login. Inputs: `environment`, `names` (lines `ENV_KEY=OutputName`) and `file` (default `.env`). It fails naming any parameter that does not exist and never prints a value.
   - `amplify-deploy` stops a pending or running job on the branch, zips a folder, uploads it and starts the deployment, then waits up to 15 minutes for the job. Inputs: `app-id`, `branch`, `dir`, `region`. Output: `url`.
   - `version-check` fetches a URL and fails unless its JSON field equals the expected value, retrying while a deploy settles. Inputs: `url`, `expected`, `field` (default `commit`), `attempts` (default 10) and `delay` seconds (default 15).
+- `aws/github-deploy-role.yaml` is a CloudFormation template for the OIDC role the deploy workflows assume, one per environment; `aws/README.md` explains its parameters and permissions.
 
 ## Required checks
 

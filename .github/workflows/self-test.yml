@@ -32,6 +32,10 @@ jobs:
           Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
           Import-Module Pester -RequiredVersion 5.7.1
           Invoke-Pester -Path tests/Set-BranchRules.Tests.ps1 -Output Detailed -CI
+      - name: cfn-lint
+        run: |
+          python3 -m pip install --user cfn-lint
+          python3 -m cfn_lint aws/*.yaml
       - name: actionlint
         run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
