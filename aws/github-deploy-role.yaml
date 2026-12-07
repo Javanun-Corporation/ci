@@ -24,6 +24,11 @@ Parameters:
     Type: CommaDelimitedList
     Default: ''
     Description: Stacks that predate the beesure-<component>-<env> and fleetbase-<component>-<env> naming and are still deployed by this environment (dev passes fleetbase-webhook-stack). At most 2. Empty adds nothing.
+  RequireBoundaryOnRoleWrites:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: When true, the execution role may change the policies and trust of a stack role only if that role already carries the permissions boundary. Use false only for the first deploy over roles that predate the boundary, then update this stack back to true.
   ExtraSecretArns:
     Type: CommaDelimitedList
     Default: ''
@@ -31,6 +36,7 @@ Parameters:
 
 Conditions:
   MakeOidcProvider: !Equals [!Ref CreateOidcProvider, 'true']
+  RequireBoundary: !Equals [!Ref RequireBoundaryOnRoleWrites, 'true']
   HasExtraSecrets: !Not [!Equals [!Join ['', !Ref ExtraSecretArns], '']]
 
 Resources:
@@ -652,17 +658,12 @@ Resources:
             Condition:
               StringEquals:
                 iam:PermissionsBoundary: !Ref StackBoundaryPolicy
-          - Sid: ChangeStackRoles
+          - Sid: ReadAndTagStackRoles
             Effect: Allow
             Action:
               - iam:GetRole
               - iam:DeleteRole
-              - iam:PutRolePolicy
               - iam:GetRolePolicy
-              - iam:DeleteRolePolicy
-              - iam:AttachRolePolicy
-              - iam:DetachRolePolicy
-              - iam:UpdateAssumeRolePolicy
               - iam:ListRolePolicies
               - iam:ListAttachedRolePolicies
               - iam:TagRole
@@ -676,6 +677,29 @@ Resources:
               - !Sub
                 - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
                 - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+          - Sid: WriteStackRolePolicies
+            Effect: Allow
+            Action:
+              - iam:PutRolePolicy
+              - iam:DeleteRolePolicy
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+              - iam:UpdateAssumeRolePolicy
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/beesure-*-${Environment}-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/fleetbase-*-${Environment}-*
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+              - !Sub
+                - arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${L}-*
+                - L: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref LegacyStackNames], ',,,']]]]
+            # While RequireBoundaryOnRoleWrites is true, only roles that already carry the boundary can be changed.
+            Condition: !If
+              - RequireBoundary
+              - StringEquals:
+                  iam:PermissionsBoundary: !Ref StackBoundaryPolicy
+              - !Ref AWS::NoValue
           - Sid: PassStackRoles
             Effect: Allow
             Action: iam:PassRole
@@ -706,8 +730,6 @@ Resources:
               - kms:UpdateKeyDescription
               - kms:ScheduleKeyDeletion
               - kms:CancelKeyDeletion
-              - kms:TagResource
-              - kms:UntagResource
               - kms:ListResourceTags
               - kms:CreateAlias
               - kms:UpdateAlias
@@ -717,6 +739,18 @@ Resources:
             Condition:
               StringEquals:
                 aws:ResourceTag/beesure-environment: !Ref Environment
+          - Sid: KmsTagKeysOfThisEnvironment
+            Effect: Allow
+            Action:
+              - kms:TagResource
+              - kms:UntagResource
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/beesure-environment: !Ref Environment
+              # If the request sets the environment tag, it must set this environment.
+              StringEqualsIfExists:
+                aws:RequestTag/beesure-environment: !Ref Environment
           - Sid: KmsAliases
             Effect: Allow
             Action:
@@ -726,14 +760,23 @@ Resources:
             Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/beesure-*-${Environment}*
           - Sid: KmsCreateKeyOnlyForThisEnvironment
             Effect: Allow
-            Action:
-              - kms:CreateKey
-              - kms:TagResource
+            Action: kms:CreateKey
             # CreateKey has no resource-level permissions, so the request tag is the only handle.
             Resource: '*'
             Condition:
               StringEquals:
                 aws:RequestTag/beesure-environment: !Ref Environment
+          - Sid: NeverRetagKeysOfOtherEnvironments
+            Effect: Deny
+            Action:
+              - kms:TagResource
+              - kms:UntagResource
+            Resource: '*'
+            Condition:
+              ForAnyValue:StringEquals:
+                aws:TagKeys: beesure-environment
+              StringNotEquals:
+                aws:ResourceTag/beesure-environment: !Ref Environment
           - Sid: NeverChangeTheDeployRolesOrTheBoundary
             Effect: Deny
             Action: iam:*

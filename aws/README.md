@@ -7,7 +7,7 @@
 Three pieces keep a compromised workflow from taking over the account:
 
 - **`beesure-github-deploy-<Environment>` (the GitHub role).** Workflows assume it through OIDC. It can start CloudFormation deploys, but only ones that name the execution role, and it can pass that one role and nothing else. It has no other IAM permission and no KMS permission. Beyond CloudFormation it can use the SAM artifact bucket and the explorer bucket, create CloudFront invalidations, run Amplify deployments, read `/beesure/<Environment>/*` in SSM, write `/beesure/<Environment>/outputs/*` and `/beesure/<Environment>/deployed/*`, and read secrets under `beesure/<Environment>/*` and `beesure/*/<Environment>/*` (plus any in `ExtraSecretArns`).
-- **`beesure-cfn-exec-<Environment>` (the execution role).** Only the CloudFormation service can assume it. It creates the stack resources (Lambda, API Gateway, SQS, SNS, Step Functions, EventBridge rules, logs, alarms, Cognito, S3, CloudFront, SSM, Secrets Manager). It may create IAM roles only when the request attaches the boundary policy, may change other IAM roles only under the `beesure-*` and `fleetbase-*` prefixes, and has an explicit deny on every IAM action against the two deploy roles and the boundary policy, and on removing any permissions boundary. KMS keys can be created only with the request tag `beesure-environment=<Environment>` and managed only when they carry that tag.
+- **`beesure-cfn-exec-<Environment>` (the execution role).** Only the CloudFormation service can assume it. It creates the stack resources (Lambda, API Gateway, SQS, SNS, Step Functions, EventBridge rules, logs, alarms, Cognito, S3, CloudFront, SSM, Secrets Manager). It may create IAM roles only when the request attaches the boundary policy, may change other IAM roles only under the `beesure-*` and `fleetbase-*` prefixes, and has an explicit deny on every IAM action against the two deploy roles and the boundary policy, and on removing any permissions boundary. KMS keys can be created only with the request tag `beesure-environment=<Environment>`, and managed, tagged or untagged only when they carry that tag; an explicit deny stops anyone from adding, changing or removing the `beesure-environment` tag on a key that is not of this environment.
 - **`beesure-stack-boundary-<Environment>` (the boundary).** Every role a stack creates must carry it. It allows everything except IAM, Organizations, account settings and `sts:AssumeRole`, so a stack role keeps the service access it needs but can never change IAM.
 
 ## What the templates and deploy commands must do
@@ -16,7 +16,7 @@ Three pieces keep a compromised workflow from taking over the account:
 - Give each template a `PermissionsBoundaryArn` parameter (set from the stack output `BoundaryPolicyArn`) and set `PermissionsBoundary: !Ref PermissionsBoundaryArn` on every `AWS::IAM::Role` it creates, including the roles SAM generates for functions (`Globals: Function: PermissionsBoundary`).
 - Tag every `AWS::KMS::Key` with `beesure-environment: <Environment>`.
 - The SAM artifact bucket stack `aws-sam-cli-managed-default` must exist before the first deploy (an administrator runs `sam deploy --resolve-s3` once per account and region, or creates the stack by hand), because SAM creates that bucket with the caller's own credentials and the GitHub role cannot create buckets.
-- Roles that existed before the boundary was introduced have no boundary; add it the first time a deploy touches them.
+- Roles that existed before the boundary was introduced have no boundary. With `RequireBoundaryOnRoleWrites=true` (the default) the execution role may not change their policies or trust, so the first pipeline deploy over such roles (dev's) runs with `RequireBoundaryOnRoleWrites=false`; the deploy then gives the roles the boundary through the template's `PermissionsBoundary` property, and the stack is updated back to `true`.
 
 ## Naming rule
 
@@ -26,7 +26,7 @@ Everything an environment's roles may touch is scoped by name, so the environmen
 - Resources the stacks name themselves (functions, queues, topics, alarms, rules, log groups, state machines) are `beesure-<component>-<env>-<name>`; SAM names roles and functions `<stack>-<Logical>-<suffix>`, which also fits. IAM role writes match `role/beesure-*-<env>-*` and `role/fleetbase-*-<env>-*`; buckets match `beesure-*-<env>*`.
 - Stacks that predate this rule are listed in `LegacyStackNames` (dev passes `fleetbase-webhook-stack`) and are allowed by exact stack name, with their resources and roles matched as `<stack>-*`.
 
-Environments are separated by these names only. The boundary allows every non-IAM action on `*`, so a stack role can still reach another environment's resources if both live in one AWS account. A separate AWS account per environment is the stronger option.
+Inside one AWS account, environments are separated by naming only. The boundary allows every non-IAM service action on `*`, so a stack role can still reach another environment's resources if both live in the same account. Separate AWS accounts per environment give real isolation; that decision is pending with the owner.
 
 ## Parameters
 
@@ -37,6 +37,7 @@ Environments are separated by these names only. The boundary allows every non-IA
 | `GitHubOrg` | The GitHub organization. Default `Javanun-Corporation`. |
 | `Repos` | Comma-separated repository names, at most 8. Default `javanun,navigator-app,BeeSureDemo,beesure-client-app`. A workflow can assume the GitHub role only from one of these repositories, in the GitHub Environment named like `Environment` (`sub` = `repo:<GitHubOrg>/<repo>:environment:<Environment>`). |
 | `LegacyStackNames` | Comma-separated names of stacks that predate the naming rule, at most 2. Default empty, which adds nothing. |
+| `RequireBoundaryOnRoleWrites` | `true` (default) or `false`. When `true`, `PutRolePolicy`, `AttachRolePolicy`, `DeleteRolePolicy`, `DetachRolePolicy` and `UpdateAssumeRolePolicy` need the role to carry the boundary. `false` is only for the first deploy over roles that predate it. |
 | `ExtraSecretArns` | Comma-separated Secrets Manager ARNs the roles may also read, for secrets outside `beesure/` such as a database secret RDS manages. Default empty, which adds nothing. |
 
 Outputs: `RoleArn` (the GitHub role; store it as the `AWS_DEPLOY_ROLE_ARN` variable of the GitHub Environment), `CfnExecRoleArn` and `BoundaryPolicyArn`.
