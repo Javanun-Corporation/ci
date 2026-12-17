@@ -18,16 +18,18 @@ Parameters:
     Description: The GitHub organization that owns the repositories.
   Repos:
     Type: CommaDelimitedList
-    Default: javanun,navigator-app,BeeSureDemo,beesure-client-app
-    Description: The repositories whose workflows may assume the GitHub role (at most 8), for repositories that send GitHub's name-based OIDC subject.
+    Default: javanun
+    Description: The repositories (at most 8) that send GitHub's name-based OIDC subject. The role trusts the repositories in Repos and in ImmutableRepos together.
   GitHubOrgId:
     Type: String
     Default: '227654728'
     AllowedPattern: '^[0-9]+$'
-    Description: The numeric ID of the GitHub organization, used in GitHub's immutable OIDC subject.
+    Description: The numeric ID of the GitHub organization, used in GitHub's immutable OIDC subject. A new GitHubOrg needs its own ID here.
+  # Each value must be <name>@<numeric repository ID>; an empty list is allowed.
   ImmutableRepos:
     Type: CommaDelimitedList
     Default: javanun@1038678368,navigator-app@1192863279,BeeSureDemo@1080763394,beesure-client-app@1468970259
+    AllowedPattern: '^([A-Za-z0-9._-]+@[0-9]+)?$'
     Description: The repositories as <name>@<numeric repository ID> (at most 8), for repositories that send GitHub's immutable OIDC subject. A re-created repository has a new ID and must be listed again.
   LegacyStackNames:
     Type: CommaDelimitedList

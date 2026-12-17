@@ -35,9 +35,11 @@ Inside one AWS account, environments are separated by naming only. The boundary 
 | `Environment` | `dev`, `test` or `live`. Names the roles and policies, the SSM and Secrets Manager paths, and the GitHub Environment allowed to assume the GitHub role. |
 | `CreateOidcProvider` | `true` creates the GitHub OIDC provider (`token.actions.githubusercontent.com`, audience `sts.amazonaws.com`). An AWS account has one, so only the first environment deployed in an account uses `true`. |
 | `GitHubOrg` | The GitHub organization. Default `Javanun-Corporation`. |
-| `Repos` | Comma-separated repository names, at most 8. Default `javanun,navigator-app,BeeSureDemo,beesure-client-app`. A workflow can assume the GitHub role only from one of these repositories, in the GitHub Environment named like `Environment`. These entries match GitHub's name-based subject (`sub` = `repo:<GitHubOrg>/<repo>:environment:<Environment>`). |
-| `GitHubOrgId` | The numeric ID of `GitHubOrg`. Default `227654728`. Used only in the immutable subject. |
-| `ImmutableRepos` | The same repositories as `<name>@<numeric repository ID>`, comma-separated, at most 8. Default `javanun@1038678368,navigator-app@1192863279,BeeSureDemo@1080763394,beesure-client-app@1468970259`. These entries match GitHub's immutable subject (`sub` = `repo:<GitHubOrg>@<GitHubOrgId>/<repo>@<repoId>:environment:<Environment>`), which repositories created after 2026-07-15, or renamed or transferred after it, send. A repository's setting `use_immutable_subject` (`GET /repos/<org>/<repo>/actions/oidc/customization/sub`) says which form it sends. A deleted and re-created repository gets a new ID and must be listed again. |
+| `Repos` | Comma-separated names of the repositories that send GitHub's name-based subject (`sub` = `repo:<GitHubOrg>/<repo>:environment:<Environment>`), at most 8. Default `javanun`. |
+| `GitHubOrgId` | The numeric ID of `GitHubOrg`. Default `227654728`. Used only in the immutable subject; a different `GitHubOrg` needs its own ID. |
+| `ImmutableRepos` | Comma-separated `<name>@<numeric repository ID>` of the repositories that send GitHub's immutable subject (`sub` = `repo:<GitHubOrg>@<GitHubOrgId>/<repo>@<repoId>:environment:<Environment>`), at most 8. Default `javanun@1038678368,navigator-app@1192863279,BeeSureDemo@1080763394,beesure-client-app@1468970259`. Repositories created after 2026-07-15, or renamed or transferred after it, send this form; a repository's setting `use_immutable_subject` (`GET /repos/<org>/<repo>/actions/oidc/customization/sub`) says which form it sends. A deleted and re-created repository gets a new ID and must be listed again. |
+
+A workflow can assume the GitHub role only from a repository in `Repos` or in `ImmutableRepos`, in the GitHub Environment named like `Environment`. The role trusts the two lists together: to remove a repository, remove it from both; to add one, put it in the list that matches the form it sends.
 | `LegacyStackNames` | Comma-separated names of stacks that predate the naming rule, at most 2. Default empty, which adds nothing. |
 | `RequireBoundaryOnRoleWrites` | `true` (default) or `false`. When `true`, `PutRolePolicy`, `AttachRolePolicy`, `DeleteRolePolicy`, `DetachRolePolicy` and `UpdateAssumeRolePolicy` need the role to carry the boundary. `false` is only for the first deploy over roles that predate it. |
 | `ExtraSecretArns` | Comma-separated Secrets Manager ARNs the roles may also read, for secrets outside `beesure/` such as a database secret RDS manages. Default empty, which adds nothing. |
@@ -55,6 +57,8 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides Environment=<environment> CreateOidcProvider=<true|false>
 ```
+
+On an existing stack, a parameter that is not passed keeps the stack's current value, so a changed default in this template is not applied. Pass a changed list explicitly, for example `--parameter-overrides Repos=javanun ImmutableRepos=<name>@<id>,...`.
 
 ## Scoping
 
