@@ -19,7 +19,16 @@ Parameters:
   Repos:
     Type: CommaDelimitedList
     Default: javanun,navigator-app,BeeSureDemo,beesure-client-app
-    Description: The repositories whose workflows may assume the GitHub role (at most 8).
+    Description: The repositories whose workflows may assume the GitHub role (at most 8), for repositories that send GitHub's name-based OIDC subject.
+  GitHubOrgId:
+    Type: String
+    Default: '227654728'
+    AllowedPattern: '^[0-9]+$'
+    Description: The numeric ID of the GitHub organization, used in GitHub's immutable OIDC subject.
+  ImmutableRepos:
+    Type: CommaDelimitedList
+    Default: javanun@1038678368,navigator-app@1192863279,BeeSureDemo@1080763394,beesure-client-app@1468970259
+    Description: The repositories as <name>@<numeric repository ID> (at most 8), for repositories that send GitHub's immutable OIDC subject. A re-created repository has a new ID and must be listed again.
   LegacyStackNames:
     Type: CommaDelimitedList
     Default: ''
@@ -68,8 +77,12 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                # One entry per repository: repo:<org>/<repo>:environment:<env>. CloudFormation cannot map over a list without a transform, so there are
-                # 8 slots (up to 8 repositories). The list is padded with empty names, so unused slots read repo:<org>/:environment:<env>, which no repository can match.
+                # GitHub sends one of two subjects, set per repository (its OIDC setting use_immutable_subject):
+                #   name-based: repo:<org>/<repo>:environment:<env>                    (from Repos)
+                #   immutable:  repo:<org>@<orgId>/<repo>@<repoId>:environment:<env>   (from GitHubOrgId and ImmutableRepos)
+                # Repositories created after 2026-07-15, and ones renamed or transferred after it, send the immutable one.
+                # CloudFormation cannot map over a list without a transform, so each form has 8 slots (up to 8 repositories). Each list is padded with
+                # empty names, so unused slots read repo:<org>/:environment:<env> or repo:<org>@<orgId>/:environment:<env>, which no repository can match.
                 token.actions.githubusercontent.com:sub:
                   - !Sub
                     - repo:${GitHubOrg}/${Repo}:environment:${Environment}
@@ -95,6 +108,30 @@ Resources:
                   - !Sub
                     - repo:${GitHubOrg}/${Repo}:environment:${Environment}
                     - Repo: !Select [7, !Split [',', !Join [',', [!Join [',', !Ref Repos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [0, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [1, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [2, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [3, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [4, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [5, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [6, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
+                  - !Sub
+                    - repo:${GitHubOrg}@${GitHubOrgId}/${Repo}:environment:${Environment}
+                    - Repo: !Select [7, !Split [',', !Join [',', [!Join [',', !Ref ImmutableRepos], ',,,,,,,,']]]]
       ManagedPolicyArns:
         - !Ref GitHubDeployPolicy
 
